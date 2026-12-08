@@ -83,3 +83,45 @@ NoSQL: flexible schema, scales across machines more easily, and often trades str
 CAP theorem (the short version): when a network splits, a distributed database has to choose between staying consistent and staying available. SQL databases usually favor consistency; many NoSQL databases favor availability.
 
 Interview line: "I default to relational for core claims and payments because of transactions and consistency. I'd use a document store when the structure varies a lot, Redis to cache hot lookups like policy data, and a graph database for fraud-ring analysis."
+## Day 5 – Spark and orchestration
+
+### Spark basics
+- **Spark** = distributed processing engine. Splits data into **partitions** and processes them in parallel. Standard for large batch jobs (history, gold tables, ML prep).
+- **Driver** plans the work; **executors** do it. Action → job → stages (split at each shuffle) → one task per partition.
+- **Lazy evaluation:** transformations (filter, select, join, groupBy) only build a plan; actions (count, show, collect, write) run it. Lets the **Catalyst** optimizer push filters down, prune columns and pick join strategies. Check with `.explain()`. Use `.cache()` if a result is reused.
+
+### Narrow vs wide
+- **Narrow** (filter, select, withColumn): no data movement, cheap.
+- **Wide** (groupBy, join, distinct, orderBy): **shuffle**, rows move across the network so matching keys meet. Shows as `Exchange` in the plan. #1 cause of slow jobs.
+- **Reduce shuffles:** broadcast small tables, filter/select early, aggregate before joining, avoid extra distinct/orderBy/repartition, tune `spark.sql.shuffle.partitions` (default 200), use AQE.
+
+### Joins and skew
+- **Broadcast join:** small table (e.g. dim_policy) copied to every executor, no shuffle of the big table. Auto under 10 MB (`autoBroadcastJoinThreshold`), or force with `F.broadcast(df)`. Don't broadcast big tables.
+- **Sort-merge join:** both sides shuffled and sorted. For two big tables.
+- **Skew:** one task runs far longer, because one key has far more rows (e.g. a huge fleet policy). Confirm in Spark UI → Stages. Fix: AQE skew join, broadcast, salting, handle hot keys separately, check for NULL/UNKNOWN keys.
+
+### Partitions and files
+- `repartition(n)` = full shuffle (even spread / more parallelism). `coalesce(n)` = no shuffle (fewer partitions/files).
+- Write with `partitionBy("loss_month")` → one folder per month → partition pruning (`PartitionFilters` in the plan).
+- **Small files problem:** too many tiny files slow reads. Aim for ~100 MB–1 GB files.
+
+### Orchestration (Airflow)
+- **Orchestrator** = runs pipeline steps in order, on a schedule, with retries and alerts. Airflow is most common (also ADF, Step Functions, Dagster, Prefect).
+- **DAG** = tasks + dependencies. **Schedule** = @daily / cron. **Logical date (`ds`)** = the date a run is *for*.
+- **Retries with backoff** for temporary failures. **Catchup / backfill** = rerun past dates. **Sensor** = wait for a file/event. **Alerts** on failure (deadline alerts replace SLAs in newer Airflow).
+- **Data quality gate** before publishing, so bad data never reaches reports.
+
+### Idempotency (most important)
+- Same result no matter how many times a task runs for the same date.
+- ❌ plain INSERT/append, or using NOW() → duplicates/wrong day on rerun.
+- ✅ overwrite that day's partition, DELETE-then-INSERT in one transaction, or MERGE/upsert; use `ds`, not NOW().
+- Makes **retries and backfills safe**. Same idea as Day 4's idempotent Kafka consumer, applied to batch.
+
+### Interview lines
+- "I use Spark for large batch transformations. Most performance work is minimizing shuffles: broadcasting small dimensions, filtering early, handling skew, and writing partitioned Parquet with sensible file sizes. I check the plan for Exchange steps and use the Spark UI to find slow stages."
+- "Every task is idempotent: it replaces only its own date's data, so retries and backfills are safe. I add retries with backoff, a data quality gate before publishing, and alerts on failure."
+
+### My results
+- Broadcast join time: ___ s | Sort-merge join time: ___ s
+- Month folders written: ___
+- What I saw in the Spark UI: ___
