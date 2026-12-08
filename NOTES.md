@@ -71,3 +71,15 @@ Is the reporting side more ETL or ELT?
 Where would Kafka fit in this picture?
 
 This turns into a strong interview story: "Here's how I'd modernize our claims data flow."
+
+-------------------------------------------
+Day 2:
+-----------------------------------------
+
+Key ideas to say out loud:
+
+SQL: strict schema, strong consistency, transactions (ACID). Choose it for money and core records.
+NoSQL: flexible schema, scales across machines more easily, and often trades strict consistency for speed and availability. Choose it for very high volume, flexible structures or special access patterns.
+CAP theorem (the short version): when a network splits, a distributed database has to choose between staying consistent and staying available. SQL databases usually favor consistency; many NoSQL databases favor availability.
+
+Interview line: "I default to relational for core claims and payments because of transactions and consistency. I'd use a document store when the structure varies a lot, Redis to cache hot lookups like policy data, and a graph database for fraud-ring analysis."
